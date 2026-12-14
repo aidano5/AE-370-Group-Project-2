@@ -1,0 +1,145 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,hyperref,algorithm,algpseudocode,float}
+\graphicspath{{figures/}}
+\title{Pressure Surges in a Spacecraft Propellant Feed Line:\\ A Method-of-Lines Study of Water Hammer\\[4pt]\large AE 370 Group Project 2}
+\author{Team Member 1 \and Team Member 2 \and Team Member 3 \and Team Member 4}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+When a spacecraft thruster valve closes, or a propellant isolation valve is opened into a primed line, the liquid column must decelerate within milliseconds, producing a pressure surge (water hammer) that can exceed the tank pressure several times over. We pose a one-dimensional initial boundary value problem (IBVP) for the pressure and velocity in a feed line, solve it with a second-order staggered finite-difference discretisation in space and a from-scratch fourth-order Runge--Kutta integrator in time, verify it against a manufactured solution and the exact d'Alembert solution of the frictionless case, and use it to answer: \emph{how fast may a valve close before the surge reaches the Joukowsky limit, and how much does wall friction buy back?}
+\end{abstract}
+
+\section{The premise}
+\subsection{Motivation and questions}
+Propellant feed systems on satellites and upper stages connect a pressurised tank to thruster valves through lines a few metres long. Valve closure times of a few milliseconds are comparable to the acoustic round-trip time $2L/a$ of such a line, so the liquid cannot respond quasi-statically. The resulting surge drives line and valve sizing and, in hydrazine systems, can cause adiabatic compression ignition. We ask:
+\begin{enumerate}
+\item \textbf{Q1 (model fidelity).} Is a 1D model of the line manageable---can a modest grid resolve the surge accurately at an acceptable cost?
+\item \textbf{Q2 (closure time).} How does the peak valve pressure $\Delta p_{\max}$ depend on the closure time $T_c$ relative to $2L/a$?
+\item \textbf{Q3 (friction).} How much does wall friction reduce the peak and damp the subsequent oscillations?
+\end{enumerate}
+
+\subsection{The IBVP}
+Treating the propellant as a slightly compressible liquid in an elastic pipe of diameter $D$ (the effective wave speed $a$ absorbs both liquid and wall compliance), mass and momentum conservation give, for $0<x<L$, $t>0$,
+\begin{align}
+\frac{\partial p}{\partial t} + \rho a^2 \frac{\partial u}{\partial x} &= 0, \label{eq:mass}\\
+\frac{\partial u}{\partial t} + \frac{1}{\rho}\frac{\partial p}{\partial x} + \frac{f}{2D}\,u|u| &= 0, \label{eq:mom}
+\end{align}
+with boundary conditions
+\begin{equation}
+p(0,t)=p_{\text{tank}}, \qquad u(L,t)=u_v(t),
+\end{equation}
+where $u_v(t)$ is the prescribed valve closure law (here linear, $u_v=u_0\max(0,1-t/T_c)$), and initial condition equal to the steady friction-loaded flow
+\begin{equation}
+u(x,0)=u_0,\qquad p(x,0)=p_{\text{tank}}-\rho\frac{f}{2D}u_0^2\,x .
+\end{equation}
+
+\subsection{Parameters and why numerics are needed}
+\begin{table}[H]\centering
+\begin{tabular}{lll}\toprule Symbol & Meaning & Value / range\\\midrule
+$L$ & line length & 5 m\\ $D$ & inner diameter & 0.05 m\\
+$\rho$ & propellant density & 1141 kg/m$^3$\\ $a$ & effective wave speed & 1000 m/s\\
+$p_{\text{tank}}$ & tank pressure & 4 bar\\ $u_0$ & initial flow speed & 2 m/s\\
+$f$ & Darcy friction factor & 0--0.03\\ $T_c/(2L/a)$ & dimensionless closure time & 0.1--6\\\bottomrule
+\end{tabular}\end{table}
+For $f=0$ the system is the linear wave equation and has an exact d'Alembert solution, which we use \emph{only for verification}. The quadratic friction term $u|u|$ makes the IBVP nonlinear, with no closed-form solution for general $u_v(t)$; the classical Joukowsky ($\Delta p=\rho a u_0$) and Michaud ($\Delta p=\rho a u_0\cdot 2L/(aT_c)$) estimates bracket but do not predict the frictional response. Answering Q2--Q3 therefore requires numerically solving the IBVP.
+
+\section{The method}
+\subsection{Choice and justification}
+The system is hyperbolic with characteristic speeds $\pm a$; the physics of interest is wave propagation over many round trips, so we need (i) low numerical dissipation and dispersion, (ii) a time step naturally of order $\Delta x/a$ (accuracy requires resolving the waves anyway, so an explicit method is not penalised by stiffness), and (iii) low cost per step. We use the \emph{method of lines}: a second-order central difference on a staggered grid, followed by classical RK4. RK4's stability region contains a segment of the imaginary axis $|\lambda\Delta t|\le 2\sqrt2$, which is exactly where the eigenvalues of a skew-symmetric central-difference operator lie; forward Euler and the trapezoidal method were rejected, the former being unconditionally unstable for purely imaginary eigenvalues, the latter requiring a (nonlinear, because of friction) solve every step with no accuracy gain at $\Delta t\sim\Delta x/a$.
+
+\subsection{Spatial discretisation}
+Divide $[0,L]$ into $N$ cells of width $\Delta x=L/N$. Pressures $p_i$ live at cell centres $x_{i-1/2}$, $i=1..N$; velocities $u_j$ at faces $x_j=j\Delta x$, $j=0..N$. Central differences give the semi-discrete system
+\begin{align}
+\dot p_i &= -\rho a^2\,\frac{u_i-u_{i-1}}{\Delta x}, \qquad i=1,\dots,N,\\
+\dot u_j &= -\frac{1}{\rho}\frac{p_{j+1}-p_j}{\Delta x} - \frac{f}{2D}u_j|u_j|, \qquad j=1,\dots,N-1,\\
+\dot u_0 &= -\frac{1}{\rho}\frac{p_1-p_{\text{tank}}}{\Delta x/2} - \frac{f}{2D}u_0|u_0|, \qquad \dot u_N = u_v'(t).
+\end{align}
+Taylor expansion about the midpoint, $\frac{g(x+h/2)-g(x-h/2)}{h}=g'(x)+\frac{h^2}{24}g'''(x)+\mathcal{O}(h^4)$, shows a local truncation error of $\mathcal{O}(\Delta x^2)$ in the interior. Writing the system as $\dot{\mathbf y}=\mathbf F(t,\mathbf y)$ with $\mathbf y=[\mathbf p;\mathbf u]$, the linear ($f=0$) part is $\mathbf A\mathbf y+\mathbf b(t)$.
+
+\subsection{Time integration, error and stability}
+RK4 advances $\mathbf y^k\to\mathbf y^{k+1}$ by
+\begin{align*}
+\mathbf k_1&=\mathbf F(t_k,\mathbf y^k), & \mathbf k_2&=\mathbf F(t_k+\tfrac{\Delta t}{2},\mathbf y^k+\tfrac{\Delta t}{2}\mathbf k_1),\\
+\mathbf k_3&=\mathbf F(t_k+\tfrac{\Delta t}{2},\mathbf y^k+\tfrac{\Delta t}{2}\mathbf k_2), & \mathbf k_4&=\mathbf F(t_k+\Delta t,\mathbf y^k+\Delta t\,\mathbf k_3),
+\end{align*}
+$\mathbf y^{k+1}=\mathbf y^k+\tfrac{\Delta t}{6}(\mathbf k_1+2\mathbf k_2+2\mathbf k_3+\mathbf k_4)$. Matching its expansion to the exact flow gives local truncation error $\mathcal{O}(\Delta t^5)$ and global error $\mathcal{O}(\Delta t^4)$. Combined with the spatial error, we expect $\|\mathbf e\|=\mathcal{O}(\Delta x^2+\Delta t^4)$.
+
+\emph{Stability.} Applying RK4 to $\dot y=\lambda y$ gives $y^{k+1}=R(\lambda\Delta t)y^k$ with $R(z)=1+z+\tfrac{z^2}{2}+\tfrac{z^3}{6}+\tfrac{z^4}{24}$; stability requires $|R|\le 1$. For $f=0$, with a symmetric similarity scaling of $\mathbf p$ and $\mathbf u$, $\mathbf A$ is skew-symmetric, so its eigenvalues are purely imaginary. For the periodic analogue, a Fourier mode $e^{i\kappa x}$ gives $\lambda=\pm i\,\frac{2a}{\Delta x}\sin(\kappa\Delta x/2)$, so $\max|\lambda|=2a/\Delta x$. RK4 is stable on the imaginary axis for $|z|\le2\sqrt2$, giving the CFL condition
+\begin{equation}
+\sigma \equiv \frac{a\Delta t}{\Delta x}\le\sqrt2\approx1.41 .
+\end{equation}
+Friction adds eigenvalues with negative real part of size $f|u|/D\ll a/\Delta x$, which do not tighten this bound. Numerically we observed growth for $\sigma\ge1.42$ and stable runs below, confirming the analysis.
+
+\subsection{Algorithm}
+\begin{algorithm}[H]\caption{Water-hammer solver (\texttt{feedline/solver.py::march})}
+\begin{algorithmic}[1]
+\State Input $L,D,\rho,a,f,p_{\text{tank}},u_v(t),N,\Delta t,T$; build staggered grid
+\State Initialise $\mathbf p^0,\mathbf u^0$ from steady flow; set $u_N^0=u_v(0)$
+\For{$k=0,\dots,T/\Delta t-1$}
+  \State evaluate $\mathbf k_1..\mathbf k_4$ with the semi-discrete right-hand side (tank BC through the half-cell ghost value; valve face driven by $u_v'$)
+  \State $\mathbf y^{k+1}\gets\mathbf y^k+\tfrac{\Delta t}{6}(\mathbf k_1+2\mathbf k_2+2\mathbf k_3+\mathbf k_4)$
+  \State record valve pressure $p_v\approx\tfrac32p_N-\tfrac12p_{N-1}$
+\EndFor
+\end{algorithmic}\end{algorithm}
+Each step costs $\mathcal{O}(N)$ operations; no linear systems are solved.
+
+\section{Correct implementation}
+\subsection{Order of accuracy: method of manufactured solutions}
+We choose $p_m=p_{\text{tank}}+P\sin(\pi x/2L)\cos\omega t$, $u_m=u_0+U\cos(\pi x/2L)\sin\omega t$, which satisfy the boundary conditions, substitute them (with friction $f=0.015$) into \eqref{eq:mass}--\eqref{eq:mom}, and add the residuals as source terms. Spatial errors (with $\sigma=0.1$ so time error is negligible) and temporal errors (fixed $N=50$, compared with a $\sigma=0.01$ reference) are:
+\begin{table}[H]\centering
+\begin{minipage}{0.55\textwidth}\centering\begin{tabular}{cccc}\input{tables/mms_space.tex}\end{tabular}\end{minipage}
+\begin{minipage}{0.4\textwidth}\centering\begin{tabular}{ccc}\input{tables/mms_time.tex}\end{tabular}\end{minipage}
+\caption{MMS convergence: second order in space, fourth order (or slightly better pre-asymptotically) in time.}
+\end{table}
+
+\subsection{Correctness: exact solution of the frictionless case}
+A rate study alone cannot detect a wrong equation. For $f=0$ and constant tank pressure, the gauge pressure is $p'=\phi(t-x/a)-\phi(t+x/a)$ with $\phi(s)=\rho a u_0/2$ for $s\le L/a$ and $\phi(s)=\rho a\,u_v(s-L/a)-\phi(s-2L/a)$ otherwise; this d'Alembert recursion encodes the two boundary conditions exactly. With a smooth cosine closure, the numerical solution matches it (Fig.~\ref{fig:exact}). The observed rate is $\approx1.7$ rather than 2 because the closure law has a jump in $u_v''$ at $t=0$ and $t=T_c$, which travels as a weak discontinuity that a central scheme resolves at reduced order; the error still vanishes under refinement, confirming that we solve the correct equations.
+\begin{table}[H]\centering\begin{tabular}{ccc}\input{tables/exact.tex}\end{tabular}\caption{Error against the exact frictionless solution, $\sigma=0.5$, $t=0.03$ s.}\end{table}
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\textwidth]{exact_compare.pdf}\includegraphics[width=0.49\textwidth]{energy.pdf}
+\caption{Left: numerical vs.\ exact pressure profile ($f=0$). Right: acoustic energy $E=\int\big(\tfrac{p'^2}{2\rho a^2}+\tfrac{\rho u^2}{2}\big)dx$ after closure; for $f=0$ it is conserved to within 0.8\% over 0.2 s (20 round trips), while friction dissipates it.}\label{fig:exact}\end{figure}
+
+\begin{figure}[H]\centering\includegraphics[width=0.85\textwidth]{convergence.pdf}
+\caption{Convergence summary.}\end{figure}
+
+\subsection{Choice of simulation parameters}
+From the MMS and exact studies, $N=200$ ($\Delta x=2.5$ cm) with $\sigma=0.5$ ($\Delta t=12.5\,\mu$s) gives pressure errors well below 1\% of the Joukowsky surge while keeping each run to a few seconds; this is used for all results. The time error is negligible relative to the spatial error at this $\sigma$, so $\Delta t$ is set by the CFL bound rather than accuracy. This answers Q1: a 1D model is cheap and accurate.
+
+\section{Results}
+\begin{figure}[H]\centering\includegraphics[width=0.85\textwidth]{valve_history.pdf}
+\caption{Valve pressure history for a fast closure ($T_c=0.2\cdot2L/a$).}\label{fig:hist}\end{figure}
+Figure~\ref{fig:hist} shows the characteristic square-wave surge of period $4L/a=20$ ms: the frictionless line rises to the Joukowsky value $\rho a u_0\approx22.8$ bar above tank pressure (6.7 times the tank pressure itself) and oscillates indefinitely; friction attenuates successive peaks and also produces ``line packing'', a slow rise during the first plateau.
+
+\begin{figure}[H]\centering\includegraphics[width=0.7\textwidth]{peak_vs_closure.pdf}
+\caption{Peak surge vs.\ dimensionless closure time.}\label{fig:peak}\end{figure}
+Figure~\ref{fig:peak} answers Q2 and Q3. For $T_c<2L/a$ the peak saturates at the Joukowsky limit (the small overshoot of a few percent at the shortest closures is numerical dispersion at the sharp front); for $T_c>2L/a$ it falls roughly as the Michaud estimate $\propto 2L/(aT_c)$, because reflected expansion waves from the tank arrive before closure completes. The design consequence is that, for this 5 m line, closing over more than $\sim$10 ms is needed before any surge reduction occurs, and roughly 30 ms halves it. Over the realistic friction range the effect on the \emph{first} peak is small, so friction cannot be relied on for peak-load sizing, but it governs how quickly the oscillation decays and thus fatigue loading and interaction with subsequent valve cycles.
+
+\section{Conclusions}
+A 1D staggered-grid/RK4 model resolves feed-line water hammer accurately with $N\approx200$ at negligible cost. Valve closure time relative to $2L/a$ is the dominant design parameter; friction mainly controls decay rather than peak.
+
+\clearpage
+\section*{Team Member Contributions}
+\noindent\textit{To be completed by the team. Each member must contribute meaningfully to at least one of rubric items 1--4.}
+\begin{table}[H]\centering\begin{tabular}{p{3.2cm}p{9cm}c}\toprule
+Member & Role and contributions & \% \\\midrule
+Team Member 1 & & \\[1.2cm]
+Team Member 2 & & \\[1.2cm]
+Team Member 3 & & \\[1.2cm]
+Team Member 4 & & \\[1.2cm]\bottomrule
+\end{tabular}\end{table}
+\clearpage
+
+\section*{Reproducibility}
+All code is at \url{https://github.com/YOUR-USERNAME/feedline-water-hammer}. The numerical method is in \texttt{feedline/solver.py}; \texttt{scripts/run\_all.py} runs every verification study and regenerates every figure and table in this report.
+
+\section*{Acknowledgments}
+Generative AI (Claude) was used to draft the initial solver, verification scripts and report skeleton. The team reviewed the derivations, checked them against course material, and is responsible for all content. \textit{[Edit to describe your actual use.]}
+
+\begin{thebibliography}{9}
+\bibitem{wylie} E.~B.~Wylie and V.~L.~Streeter, \emph{Fluid Transients in Systems}, Prentice Hall, 1993.
+\bibitem{ghidaoui} M.~S.~Ghidaoui et al., ``A review of water hammer theory and practice,'' \emph{Appl.\ Mech.\ Rev.} 58 (2005) 49--76.
+\end{thebibliography}
+\end{document}
